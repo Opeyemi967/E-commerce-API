@@ -12,7 +12,7 @@ const User = require("../models/User");
 const Product = require("../models/Product");
 
 // ===============================================
-// ADD TO CART
+// ADD TO CART - FIXED with error handling
 // @route   POST /api/v1/cart
 // @access  Private (only logged-in users)
 // ===============================================
@@ -23,23 +23,11 @@ const addToCart = async (req, res) => {
     // STEP 1 → GET productId AND quantity
     // =========================================
 
-    // These values come from Thunder Client body
-    //
-    // Example:
-    //
-    // {
-    //   "productId": "67abc123...",
-    //   "quantity": 2
-    // }
-
-    const { productId, quantity } = req.body;
+    const { productId, quantity, selectedColor, selectedSize } = req.body;
 
     // =========================================
     // STEP 2 → VALIDATE INPUT
     // =========================================
-
-    // If productId is missing,
-    // we cannot know what product to add
 
     if (!productId) {
       return res.status(400).json({
@@ -48,10 +36,8 @@ const addToCart = async (req, res) => {
       });
     }
 
-    // If quantity is missing OR less than 1
-    // prevent invalid cart data
-
-    if (!quantity || quantity < 1) {
+    const finalQuantity = quantity || 1;
+    if (finalQuantity < 1) {
       return res.status(400).json({
         success: false,
         message: "Quantity must be at least 1",
@@ -62,113 +48,89 @@ const addToCart = async (req, res) => {
     // STEP 3 → CHECK IF PRODUCT EXISTS
     // =========================================
 
-    // Find the product inside database
-
+    console.log("🔍 Looking for product:", productId);
     const product = await Product.findById(productId);
 
-    // If product does not exist,
-    // stop immediately
-
     if (!product) {
+      console.log("Product not found:", productId);
       return res.status(404).json({
         success: false,
         message: "Product not found",
       });
     }
+    console.log("Product found:", product.name);
 
     // =========================================
     // STEP 4 → FIND LOGGED-IN USER
     // =========================================
 
-    // req.user comes from auth middleware
-    //
-    // Example:
-    //
-    // req.user._id = currently logged-in user ID
-
+    console.log("Looking for user:", req.user._id);
     const user = await User.findById(req.user._id);
 
-    // Safety check
-
     if (!user) {
+      console.log("User not found:", req.user._id);
       return res.status(404).json({
         success: false,
         message: "User not found",
       });
     }
+    console.log("User found:", user.email);
 
-    // =========================================
+
     // STEP 5 → CHECK IF PRODUCT ALREADY EXISTS
-    // =========================================
-
-    // We use find() to search inside user's cart
-    //
-    // If product already exists:
-    // increase quantity
-    //
-    // If product does not exist:
-    // add new cart item
-
     const existingItem = user.cart.find(
-      (item) =>
-        // item.product is ObjectId
-        // convert both to string for accurate comparison
-
-        item.product.toString() === productId,
+      (item) => item.product.toString() === productId,
     );
 
-    // =========================================
-    // STEP 6 → UPDATE OR PUSH
-    // =========================================
-
     if (existingItem) {
-      // Product already exists in cart
-
-      // Example:
-      // Existing quantity = 2
-      // New quantity = 3
-      //
-      // Final = 5
-
-      existingItem.quantity += quantity;
+      console.log("Product already in cart, updating quantity");
+      existingItem.quantity += finalQuantity;
+      existingItem.selectedColor =
+        selectedColor || existingItem.selectedColor || "";
+      existingItem.selectedSize =
+        selectedSize || existingItem.selectedSize || "";
     } else {
-      // Product does NOT exist in cart
-
-      // Push new item into cart array
-
+      console.log("Adding new product to cart");
       user.cart.push({
         product: productId,
-        quantity,
+        quantity: finalQuantity,
+        selectedColor: selectedColor || "",
+        selectedSize: selectedSize || "",
       });
     }
 
-    // =========================================
-    // STEP 7 → SAVE USER
-    // =========================================
-
-    // Save updated cart into MongoDB
-
+  
+    // STEP 6 → SAVE USER
+    console.log("Saving user...");
     await user.save();
+    console.log("User saved successfully");
 
-    // =========================================
-    // STEP 8 → SUCCESS RESPONSE
-    // =========================================
+   
+    // STEP 7 → POPULATE AND RETURN
+    const updatedUser = await User.findById(req.user._id).populate(
+      "cart.product",
+      "name price image oldPrice discountPercentage stock category",
+    );
+
+    console.log("Returning updated cart");
 
     return res.status(200).json({
       success: true,
       message: "Product added to cart successfully",
-
-      // Return updated cart
-      data: user.cart,
+      data: updatedUser.cart,
     });
   } catch (error) {
     // =========================================
-    // STEP 9 → HANDLE SERVER ERRORS
+    // STEP 8 → HANDLE SERVER ERRORS
     // =========================================
+
+    console.error("Add to cart error:", error);
+    console.error("Error stack:", error.stack);
 
     return res.status(500).json({
       success: false,
-      message: error.message,
+      message: error.message || "Failed to add to cart",
+      error: process.env.NODE_ENV === "development" ? error.stack : undefined,
     });
   }
 };
@@ -220,10 +182,7 @@ const getMyCart = async (req, res) => {
         "name price image stock category",
       );
 
-    // =========================================
     // STEP 3 → CHECK IF USER EXISTS
-    // =========================================
-
     if (!user) {
       return res.status(404).json({
         success: false,
@@ -231,23 +190,16 @@ const getMyCart = async (req, res) => {
       });
     }
 
-    // =========================================
     // STEP 4 → SUCCESS RESPONSE
-    // =========================================
-
     return res.status(200).json({
       success: true,
       message: "Cart fetched successfully",
 
       // Return full cart data
-
       data: user.cart,
     });
   } catch (error) {
-    // =========================================
     // STEP 5 → HANDLE SERVER ERROR
-    // =========================================
-
     return res.status(500).json({
       success: false,
       message: error.message,
@@ -255,44 +207,18 @@ const getMyCart = async (req, res) => {
   }
 };
 
-// ===============================================
 // UPDATE CART QUANTITY
 // @route   PUT /api/v1/cart/:productId
 // @access  Private (only logged-in users)
-// ===============================================
+
+// UPDATE CART QUANTITY
+// @route   PUT /api/v1/cart/:productId
+// @access  Private (only logged-in users)
 
 const updateCartQuantity = async (req, res) => {
   try {
-    // =========================================
-    // STEP 1 → GET productId FROM URL PARAMS
-    // =========================================
-
-    // Example route:
-    //
-    // PUT /api/v1/cart/67abc123
-    //
-    // req.params.productId = "67abc123"
-
     const { productId } = req.params;
-
-    // =========================================
-    // STEP 2 → GET quantity FROM REQUEST BODY
-    // =========================================
-
-    // Example body:
-    //
-    // {
-    //   "quantity": 3
-    // }
-
     const { quantity } = req.body;
-
-    // =========================================
-    // STEP 3 → VALIDATE QUANTITY
-    // =========================================
-
-    // Quantity must exist
-    // and must be at least 1
 
     if (!quantity || quantity < 1) {
       return res.status(400).json({
@@ -301,15 +227,7 @@ const updateCartQuantity = async (req, res) => {
       });
     }
 
-    // =========================================
-    // STEP 4 → FIND LOGGED-IN USER
-    // =========================================
-
-    // req.user._id comes from protect middleware
-
     const user = await User.findById(req.user._id);
-
-    // Safety check
 
     if (!user) {
       return res.status(404).json({
@@ -318,18 +236,9 @@ const updateCartQuantity = async (req, res) => {
       });
     }
 
-    // =========================================
-    // STEP 5 → FIND PRODUCT INSIDE CART
-    // =========================================
-
-    // Search user's cart array
-    // to find matching product
-
     const cartItem = user.cart.find(
       (item) => item.product.toString() === productId,
     );
-
-    // If product is not inside cart
 
     if (!cartItem) {
       return res.status(404).json({
@@ -338,40 +247,21 @@ const updateCartQuantity = async (req, res) => {
       });
     }
 
-    // =========================================
-    // STEP 6 → UPDATE QUANTITY
-    // =========================================
-
-    // Example:
-    //
-    // Old quantity = 2
-    // New quantity = 5
-
     cartItem.quantity = quantity;
-
-    // =========================================
-    // STEP 7 → SAVE UPDATED CART
-    // =========================================
-
     await user.save();
 
-    // =========================================
-    // STEP 8 → SUCCESS RESPONSE
-    // =========================================
+    // FIX: Populate product data before returning
+    const updatedUser = await User.findById(req.user._id).populate(
+      "cart.product",
+      "name price image oldPrice discountPercentage stock category",
+    );
 
     return res.status(200).json({
       success: true,
       message: "Cart quantity updated successfully",
-
-      // Return updated cart
-
-      data: user.cart,
+      data: updatedUser.cart,
     });
   } catch (error) {
-    // =========================================
-    // STEP 9 → HANDLE SERVER ERRORS
-    // =========================================
-
     return res.status(500).json({
       success: false,
       message: error.message,
@@ -379,38 +269,15 @@ const updateCartQuantity = async (req, res) => {
   }
 };
 
-// ===============================================
 // REMOVE PRODUCT FROM CART
 // @route   DELETE /api/v1/cart/:productId
 // @access  Private (only logged-in users)
-// ===============================================
 
 const removeFromCart = async (req, res) => {
   try {
-    // =========================================
-    // STEP 1 → GET productId FROM URL PARAMS
-    // =========================================
-
-    // Example route:
-    //
-    // DELETE /api/v1/cart/69fb001c2bae386b88ef78b2
-    //
-    // req.params.productId
-    // = "69fb001c2bae386b88ef78b2"
-
     const { productId } = req.params;
 
-    // =========================================
-    // STEP 2 → FIND LOGGED-IN USER
-    // =========================================
-
-    // req.user._id comes from protect middleware
-    //
-    // This identifies the currently logged-in user
-
     const user = await User.findById(req.user._id);
-
-    // Safety check
 
     if (!user) {
       return res.status(404).json({
@@ -419,18 +286,9 @@ const removeFromCart = async (req, res) => {
       });
     }
 
-    // =========================================
-    // STEP 3 → CHECK IF PRODUCT EXISTS IN CART
-    // =========================================
-
-    // Search for matching product first
-    // before removing it
-
     const existingItem = user.cart.find(
       (item) => item.product.toString() === productId,
     );
-
-    // If product is not inside cart
 
     if (!existingItem) {
       return res.status(404).json({
@@ -439,59 +297,31 @@ const removeFromCart = async (req, res) => {
       });
     }
 
-    // =========================================
-    // STEP 4 → REMOVE PRODUCT FROM CART
-    // =========================================
-
-    // filter() creates a new array
-    // excluding the product we want to remove
-    //
-    // Example:
-    //
-    // Before:
-    // [Rice, Beans, Phone]
-    //
-    // Remove:
-    // Phone
-    //
-    // After:
-    // [Rice, Beans]
-
     user.cart = user.cart.filter(
       (item) => item.product.toString() !== productId,
     );
 
-    // =========================================
-    // STEP 5 → SAVE UPDATED USER
-    // =========================================
-
-    // Save new cart into database
-
     await user.save();
 
-    // =========================================
-    // STEP 6 → SUCCESS RESPONSE
-    // =========================================
+    // FIX: Populate product data before returning
+    const updatedUser = await User.findById(req.user._id).populate(
+      "cart.product",
+      "name price image oldPrice discountPercentage stock category",
+    );
 
     return res.status(200).json({
       success: true,
       message: "Product removed from cart successfully",
-
-      // Return updated cart
-
-      data: user.cart,
+      data: updatedUser.cart,
     });
   } catch (error) {
-    // =========================================
-    // STEP 7 → HANDLE SERVER ERROR
-    // =========================================
-
     return res.status(500).json({
       success: false,
       message: error.message,
     });
   }
 };
+
 // Export function
 module.exports = {
   addToCart,

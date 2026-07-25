@@ -168,7 +168,7 @@ const getUserProfile = async (req, res) => {
     // Fetch FULL user from database (fresh data)
     const user = await User.findById(req.user._id)
       .select("-password")
-      .populate("cart.product", "name price image"); // 👈 optional (very powerful)
+      .populate("cart.product", "name price image"); // optional (very powerful)
 
     // If user not found
     if (!user) {
@@ -181,7 +181,7 @@ const getUserProfile = async (req, res) => {
     return res.status(200).json({
       success: true,
       message: "User profile fetched successfully",
-      data: user, // 👈 return FULL user object (includes cart)
+      data: user, // return FULL user object (includes cart)
     });
   } catch (error) {
     return res.status(500).json({

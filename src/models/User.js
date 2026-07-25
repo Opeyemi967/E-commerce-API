@@ -1,136 +1,130 @@
-// Import mongoose for creating schema and model
 const mongoose = require("mongoose");
 
-// Import bcryptjs for hashing passwords before saving
-const bcrypt = require("bcryptjs");
+// ================================================================
+// USER SCHEMA - NO PRE-SAVE HOOK
+// ================================================================
 
-// Create User Schema
-// This defines the structure of user data in MongoDB
 const userSchema = new mongoose.Schema(
   {
-    // Full name of the user
     name: {
       type: String,
-
-      // Name is required for every user
       required: [true, "Name is required"],
-
-      // Remove unnecessary spaces before/after text
       trim: true,
     },
-
-    // User email address
     email: {
       type: String,
-
-      // Email must exist
       required: [true, "Email is required"],
-
-      // Prevent duplicate emails
       unique: true,
-
-      // Remove spaces
       trim: true,
-
-      // Convert email to lowercase for consistency
       lowercase: true,
     },
-
-    // User password
     password: {
       type: String,
-
-      // Password is required
       required: [true, "Password is required"],
-
-      // Minimum password length
-      minlength: 6,
     },
-
-    // User role for authorization
     role: {
       type: String,
-
-      // Allowed values only
       enum: ["customer", "admin", "super_admin"],
-
-      // Default role when user registers
       default: "customer",
     },
-
-    // ===============================
-    // CART SYSTEM (NEW 🔥)
-    // ===============================
-
+    addresses: [
+      {
+        street: { type: String, required: true },
+        city: { type: String, required: true },
+        state: { type: String, required: true },
+        zipCode: { type: String, required: true },
+        country: { type: String, required: true },
+        isDefault: { type: Boolean, default: false },
+        phone: { type: String },
+        label: {
+          type: String,
+          enum: ["Home", "Work", "Other"],
+          default: "Home",
+        },
+      },
+    ],
+    resetPasswordToken: {
+      type: String,
+      default: null,
+    },
+    resetPasswordExpire: {
+      type: Date,
+      default: null,
+    },
     cart: [
       {
-        // Reference to product
         product: {
           type: mongoose.Schema.Types.ObjectId,
           ref: "Product",
           required: true,
         },
-
-        // Quantity of the product
         quantity: {
           type: Number,
           required: true,
           min: 1,
           default: 1,
         },
+        selectedColor: { type: String, default: "" },
+        selectedSize: { type: String, default: "" },
       },
     ],
-
-    // Email verification status
+    wishlist: [
+      {
+        product: {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: "Product",
+          required: true,
+        },
+        addedAt: {
+          type: Date,
+          default: Date.now,
+        },
+      },
+    ],
     isVerified: {
       type: Boolean,
-
-      // Default = false until email is verified
       default: false,
     },
-
-    // Optional phone number
     phone: {
       type: String,
       default: "",
     },
-
-    // Optional profile image
     avatar: {
       type: String,
       default: "",
     },
+    lastLogin: {
+      type: Date,
+      default: null,
+    },
   },
-
-  // Automatically create createdAt and updatedAt
-  {
-    timestamps: true,
-  },
+  { timestamps: true }
 );
 
-// Pre-save middleware
-// This runs BEFORE saving user to database
-userSchema.pre("save", async function (next) {
-  // Only hash password if password was modified
-  if (!this.isModified("password")) {
-    return;
-  }
+// ================================================================
+// NO PRE-SAVE HOOK - Password hashing done in controller
+// ================================================================
 
-  // Generate salt for stronger password hashing
-  const salt = await bcrypt.genSalt(10);
-
-  // Hash the password using bcrypt
-  this.password = await bcrypt.hash(this.password, salt);
-});
-
-// Method for comparing entered password during login
+// Compare password method
 userSchema.methods.matchPassword = async function (enteredPassword) {
-  // Compare entered password with hashed DB password
+  const bcrypt = require("bcrypt");
   return await bcrypt.compare(enteredPassword, this.password);
 };
 
-// Create User model from schema
-const User = mongoose.model("User", userSchema);
+// Reset token validation
+userSchema.methods.isResetTokenValid = function () {
+  return this.resetPasswordExpire && this.resetPasswordExpire > Date.now();
+};
 
-// Export model so controllers can use it
+// Remove sensitive data
+userSchema.methods.toJSON = function () {
+  const user = this.toObject();
+  delete user.password;
+  delete user.resetPasswordToken;
+  delete user.resetPasswordExpire;
+  delete user.__v;
+  return user;
+};
+
+const User = mongoose.model("User", userSchema);
 module.exports = User;

@@ -1,22 +1,11 @@
 // ===============================================
-// PAYMENT ROUTES
+// PAYMENT ROUTES - FIXED
 // File: routes/paymentRoutes.js
 // ===============================================
 
-// Import express
-
 const express = require("express");
-
-// Create router
-
 const router = express.Router();
-
-// ===============================================
-// IMPORT CONTROLLER
-// ===============================================
-
-// Import initialize payment controller
-
+const { protect } = require("../middleware/authMiddleware");
 const {
   initializePayment,
   verifyPayment,
@@ -24,72 +13,25 @@ const {
 } = require("../controllers/paymentController");
 
 // ===============================================
-// IMPORT AUTH MIDDLEWARE
+// INITIALIZE PAYMENT ROUTE - FIXED
 // ===============================================
 
-// Only logged-in users should pay
-
-const { protect } = require("../middleware/authMiddleware");
-
-// ===============================================
-// INITIALIZE PAYMENT ROUTE
-// ===============================================
-
-// POST /api/v1/payment/initialize/:orderId
-//
-// Example:
-//
-// /api/v1/payment/initialize/69fdf0540f8f0870ebbd5d97
-
-router.post(
-  "/initialize/:orderId",
-
-  // Step 1 → Verify logged-in user
-  protect,
-
-  // Step 2 → Run payment controller
-  initializePayment,
-);
+// POST /api/v1/payments/initialize
+// Body: { orderId: "..." }
+router.post("/initialize", protect, initializePayment);
 
 // ===============================================
 // VERIFY PAYMENT ROUTE
 // ===============================================
 
-// GET /api/v1/payment/verify/:reference
-//
-// Example:
-//
-// /api/v1/payment/verify/order_123456
-
-router.get(
-  "/verify/:reference",
-
-  // Step 1 → Verify logged-in user
-  protect,
-
-  // Step 2 → Run payment controller
-  verifyPayment,
-);
+// GET /api/v1/payments/verify/:reference
+router.get("/verify/:reference", protect, verifyPayment);
 
 // ===============================================
 // PAYSTACK WEBHOOK ROUTE
 // ===============================================
 
-// POST /api/v1/payment/webhook
-//
-// Called by Paystack server
-
-router.post(
-  "/webhook",
-
-  // No authentication needed for webhook
-  // (Paystack server calls this)
-
-  paystackWebhook,
-);
-
-// ===============================================
-// EXPORT ROUTER
-// ===============================================
+// POST /api/v1/payments/webhook
+router.post("/webhook", paystackWebhook);
 
 module.exports = router;

@@ -1,45 +1,29 @@
 // ===============================================
-// PAYMENT CONTROLLER
-// File: controllers/paymentController.js
+// PAYMENT CONTROLLER - COMPLETE FIXED VERSION
 // ===============================================
 
-// Import axios
-// We use axios to call Paystack API
-
 const axios = require("axios");
-
-// Import Order model
-// We need this to fetch the order details
-
+const crypto = require("crypto");
 const Order = require("../models/Order");
 
 // ===============================================
 // INITIALIZE PAYMENT
-// @route   POST /api/v1/payment/initialize/:orderId
-// @access  Private
 // ===============================================
 
 const initializePayment = async (req, res) => {
   try {
-    // =========================================
-    // STEP 1 → GET ORDER ID FROM URL PARAMS
-    // =========================================
+    const orderId = req.params.orderId || req.body.orderId;
 
-    // Example:
-    //
-    // POST /api/v1/payment/initialize/12345
-    //
-    // req.params.orderId = "12345"
+    if (!orderId) {
+      return res.status(400).json({
+        success: false,
+        message: "Order ID is required",
+      });
+    }
 
-    const { orderId } = req.params;
-
-    // =========================================
-    // STEP 2 → FIND ORDER IN DATABASE
-    // =========================================
+    console.log("📦 Payment initialization for order:", orderId);
 
     const order = await Order.findById(orderId).populate("user", "email name");
-
-    // If order does not exist
 
     if (!order) {
       return res.status(404).json({
@@ -47,13 +31,6 @@ const initializePayment = async (req, res) => {
         message: "Order not found",
       });
     }
-
-    // =========================================
-    // STEP 3 → PREVENT DOUBLE PAYMENT
-    // =========================================
-
-    // If order is already paid,
-    // do not allow payment again
 
     if (order.isPaid) {
       return res.status(400).json({
@@ -62,60 +39,194 @@ const initializePayment = async (req, res) => {
       });
     }
 
-    // =========================================
-    // STEP 4 → CALL PAYSTACK API
-    // =========================================
+    if (!process.env.PAYSTACK_SECRET_KEY) {
+      console.error("❌ PAYSTACK_SECRET_KEY is not set in .env");
+      return res.status(500).json({
+        success: false,
+        message: "Payment service is not configured",
+      });
+    }
 
-    // We send payment initialization request
-    // to Paystack servers
+    console.log("💰 Order total:", order.total);
+    console.log(
+      "💰 Amount to send to PayStack:",
+      Math.round(order.total * 100),
+    );
 
-    const response = await axios.post(
-      "https://api.paystack.co/transaction/initialize",
+    if (!order.total || order.total <= 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid order total amount",
+      });
+    }
 
-      {
-        // Customer email
+    const PAYSTACK_SECRET_KEY = process.env.PAYSTACK_SECRET_KEY;
+    const PAYSTACK_BASE_URL = "https://api.paystack.co";
 
-        email: order.user.email,
+    const userEmail = order.user?.email || order.shippingAddress?.email;
 
-        // Paystack expects amount in KOBO
-        //
-        // Example:
-        //
-        // ₦5000 → 500000
+    if (!userEmail) {
+      return res.status(400).json({
+        success: false,
+        message: "Customer email is required",
+      });
+    }
 
-        amount: order.totalPrice * 100,
+    // ✅ Generate unique reference
+    const reference = `order_${order._id}_${Date.now()}`;
 
-        // Unique reference for payment tracking
+    // ✅ FRONTEND URL - MUST be EXACTLY this format (NO trailing slash)
+    const frontendUrl = process.env.FRONTEND_URL || "http://localhost:5173";
+    const callbackUrl = `${frontendUrl}/payment/verify`;
 
-        reference: `order_${order._id}_${Date.now()}`,
+    console.log("🔗 Callback URL:", callbackUrl);
+    console.log("📝 Reference:", reference);
+
+    // ✅ Make the Paystack API call
+    const response = await axios({
+      method: "post",
+      url: `${PAYSTACK_BASE_URL}/transaction/initialize`,
+      headers: {
+        Authorization: `Bearer ${PAYSTACK_SECRET_KEY}`,
+        "Content-Type": "application/json",
       },
+      data: {
+        amount: Math.round(order.total * 100),
+        email: userEmail,
+        reference: reference,
+        callback_url: callbackUrl,
+        metadata: {
+          orderId: order._id.toString(),
+          custom_fields: [
+            {
+              display_name: "Order ID",
+              variable_name: "order_id",
+              value: order._id.toString(),
+            },
+          ],
+        },
+      },
+    });
 
+    // ✅ Log the full response for debugging
+    console.log("✅ Paystack Response:", {
+      status: response.status,
+      data: response.data,
+    });
+
+    // ✅ Save payment reference to order
+    order.paymentReference = response.data.data.reference;
+    await order.save();
+
+    console.log("✅ Payment initialized successfully");
+    console.log("🔗 Authorization URL:", response.data.data.authorization_url);
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        authorization_url: response.data.data.authorization_url,
+        reference: response.data.data.reference,
+      },
+    });
+  } catch (error) {
+    console.error(
+      "❌ Payment initialization error:",
+      error.response?.data || error.message,
+    );
+    return res.status(500).json({
+      success: false,
+      message: error.response?.data?.message || "Failed to initialize payment",
+    });
+  }
+};
+
+// ===============================================
+// VERIFY PAYMENT
+// ===============================================
+
+const verifyPayment = async (req, res) => {
+  try {
+    const { reference } = req.params;
+
+    console.log("🔍 Verifying payment reference:", reference);
+
+    if (!reference) {
+      return res.status(400).json({
+        success: false,
+        message: "Payment reference is required",
+      });
+    }
+
+    const PAYSTACK_SECRET_KEY = process.env.PAYSTACK_SECRET_KEY;
+    const PAYSTACK_BASE_URL = "https://api.paystack.co";
+
+    const response = await axios.get(
+      `${PAYSTACK_BASE_URL}/transaction/verify/${reference}`,
       {
         headers: {
-          Authorization: `Bearer ${process.env.PAYSTACK_SECRET_KEY}`,
-
+          Authorization: `Bearer ${PAYSTACK_SECRET_KEY}`,
           "Content-Type": "application/json",
         },
       },
     );
 
-    // =========================================
-    // STEP 5 → SEND SUCCESS RESPONSE
-    // =========================================
+    const paymentData = response.data.data;
+    console.log("✅ Paystack verification response:", paymentData.status);
+
+    if (paymentData.status !== "success") {
+      return res.status(400).json({
+        success: false,
+        message: "Payment not successful",
+        status: paymentData.status,
+      });
+    }
+
+    // ✅ Find order by paymentReference
+    let order = await Order.findOne({ paymentReference: reference });
+
+    if (!order) {
+      const referenceParts = reference.split("_");
+      const orderId = referenceParts[1];
+      if (orderId) {
+        order = await Order.findById(orderId);
+      }
+    }
+
+    if (!order) {
+      console.error("❌ Order not found for reference:", reference);
+      return res.status(404).json({
+        success: false,
+        message: "Order not found",
+      });
+    }
+
+    if (order.isPaid) {
+      return res.status(200).json({
+        success: true,
+        message: "Order already marked as paid",
+        data: order,
+        orderId: order._id,
+      });
+    }
+
+    // ✅ Update order
+    order.isPaid = true;
+    order.paidAt = Date.now();
+    order.paymentStatus = "paid";
+    order.orderStatus = "processing";
+    order.paymentReference = reference;
+    await order.save();
+
+    console.log("✅ Payment verified successfully for order:", order._id);
 
     return res.status(200).json({
       success: true,
-      message: "Payment initialized successfully",
-
-      // Paystack response
-
-      data: response.data.data,
+      message: "Payment verified successfully",
+      data: order,
+      orderId: order._id,
     });
   } catch (error) {
-    // =========================================
-    // STEP 6 → HANDLE SERVER ERRORS
-    // =========================================
-
+    console.error("❌ Verification error:", error.message);
     return res.status(500).json({
       success: false,
       message: error.message,
@@ -124,40 +235,25 @@ const initializePayment = async (req, res) => {
 };
 
 // ===============================================
-// PAYSTACK WEBHOOK HANDLER
-// @route   POST /api/v1/payment/webhook
-// @access  Public (Paystack server calls this)
+// PAYSTACK WEBHOOK
 // ===============================================
 
 const paystackWebhook = async (req, res) => {
   try {
-    // =========================================
-    // STEP 1 → GET EVENT DATA FROM PAYSTACK
-    // =========================================
+    const hash = crypto
+      .createHmac("sha512", process.env.PAYSTACK_SECRET_KEY)
+      .update(JSON.stringify(req.body))
+      .digest("hex");
 
-    // Paystack sends data like:
-    //
-    // {
-    //   event: "charge.success",
-    //   data: {
-    //     reference: "order_xxxxx",
-    //     status: "success"
-    //   }
-    // }
+    if (hash !== req.headers["x-paystack-signature"]) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid webhook signature",
+      });
+    }
 
     const event = req.body.event;
-
     const paymentData = req.body.data;
-
-    // =========================================
-    // STEP 2 → ONLY HANDLE SUCCESSFUL PAYMENT
-    // =========================================
-
-    // We only care about:
-    //
-    // event = "charge.success"
-    //
-    // because that means payment succeeded
 
     if (event !== "charge.success") {
       return res.status(200).json({
@@ -166,48 +262,24 @@ const paystackWebhook = async (req, res) => {
       });
     }
 
-    // =========================================
-    // STEP 3 → GET PAYMENT REFERENCE
-    // =========================================
-
-    // Example:
-    //
-    // reference:
-    // order_69fdf0540f8f0870ebbd5d97_1778252431875
-
     const reference = paymentData.reference;
 
-    // =========================================
-    // STEP 4 → EXTRACT ORDER ID
-    // =========================================
-
-    // Our format:
-    //
-    // order_ORDERID_timestamp
-
-    const referenceParts = reference.split("_");
-
-    const orderId = referenceParts[1];
-
-    // =========================================
-    // STEP 5 → FIND ORDER
-    // =========================================
-
-    const order = await Order.findById(orderId);
+    let order = await Order.findOne({ paymentReference: reference });
 
     if (!order) {
+      const orderId = paymentData.metadata?.orderId;
+      if (orderId) {
+        order = await Order.findById(orderId);
+      }
+    }
+
+    if (!order) {
+      console.error("❌ Order not found for reference:", reference);
       return res.status(404).json({
         success: false,
         message: "Order not found",
       });
     }
-
-    // =========================================
-    // STEP 6 → PREVENT DOUBLE PAYMENT UPDATE
-    // =========================================
-
-    // If already paid,
-    // do nothing
 
     if (order.isPaid) {
       return res.status(200).json({
@@ -216,190 +288,27 @@ const paystackWebhook = async (req, res) => {
       });
     }
 
-    // =========================================
-    // STEP 7 → UPDATE ORDER PAYMENT STATUS
-    // =========================================
-
     order.isPaid = true;
-
     order.paidAt = Date.now();
-
-    order.status = "paid";
-
+    order.paymentStatus = "paid";
+    order.orderStatus = "processing";
     order.paymentReference = reference;
-
     await order.save();
 
-    // =========================================
-    // STEP 8 → SUCCESS RESPONSE TO PAYSTACK
-    // =========================================
-
-    // VERY IMPORTANT:
-    //
-    // Always return 200
-    //
-    // so Paystack knows webhook succeeded
+    console.log("✅ Webhook processed successfully for order:", order._id);
 
     return res.status(200).json({
       success: true,
       message: "Webhook processed successfully",
     });
   } catch (error) {
-    // =========================================
-    // STEP 9 → HANDLE SERVER ERROR
-    // =========================================
-
+    console.error("❌ Webhook error:", error.message);
     return res.status(500).json({
       success: false,
       message: error.message,
     });
   }
 };
-
-// ===============================================
-// VERIFY PAYMENT
-// @route   GET /api/v1/payment/verify/:reference
-// @access  Private
-// ===============================================
-
-const verifyPayment = async (req, res) => {
-  try {
-    // =========================================
-    // STEP 1 → GET PAYMENT REFERENCE FROM URL
-    // =========================================
-
-    // Example:
-    //
-    // GET /api/v1/payment/verify/order_123456
-    //
-    // req.params.reference
-    // = "order_123456"
-
-    const { reference } = req.params;
-
-    // =========================================
-    // STEP 2 → CALL PAYSTACK VERIFY API
-    // =========================================
-
-    // We ask Paystack directly:
-    //
-    // "Did this payment actually succeed?"
-    //
-    // Never trust frontend success alone
-
-    const response = await axios.get(
-      `https://api.paystack.co/transaction/verify/${reference}`,
-
-      {
-        headers: {
-          Authorization: `Bearer ${process.env.PAYSTACK_SECRET_KEY}`,
-        },
-      },
-    );
-
-    // =========================================
-    // STEP 3 → CHECK PAYMENT STATUS
-    // =========================================
-
-    // Paystack returns:
-    //
-    // status = "success"
-    //
-    // if payment was completed
-
-    const paymentData = response.data.data;
-
-    if (paymentData.status !== "success") {
-      return res.status(400).json({
-        success: false,
-        message: "Payment not successful",
-      });
-    }
-
-    // =========================================
-    // STEP 4 → EXTRACT ORDER ID FROM REFERENCE
-    // =========================================
-
-    // Our reference format was:
-    //
-    // order_ORDERID_timestamp
-    //
-    // Example:
-    //
-    // order_69fdf0540f8f0870ebbd5d97_1778252431875
-    //
-    // We split it to get the real order ID
-
-    const referenceParts = reference.split("_");
-
-    const orderId = referenceParts[1];
-
-    // =========================================
-    // STEP 5 → FIND ORDER
-    // =========================================
-
-    const order = await Order.findById(orderId);
-
-    if (!order) {
-      return res.status(404).json({
-        success: false,
-        message: "Order not found",
-      });
-    }
-
-    // =========================================
-    // STEP 6 → PREVENT DOUBLE VERIFICATION
-    // =========================================
-
-    if (order.isPaid) {
-      return res.status(400).json({
-        success: false,
-        message: "Order already marked as paid",
-      });
-    }
-
-    // =========================================
-    // STEP 7 → UPDATE ORDER PAYMENT STATUS
-    // =========================================
-
-    order.isPaid = true;
-
-    // Save payment time
-
-    order.paidAt = Date.now();
-
-    // Update order lifecycle
-
-    order.status = "paid";
-
-    // Save payment reference for records
-
-    order.paymentReference = reference;
-
-    await order.save();
-
-    // =========================================
-    // STEP 8 → SUCCESS RESPONSE
-    // =========================================
-
-    return res.status(200).json({
-      success: true,
-      message: "Payment verified successfully",
-
-      data: order,
-    });
-  } catch (error) {
-    // =========================================
-    // STEP 9 → HANDLE SERVER ERRORS
-    // =========================================
-
-    return res.status(500).json({
-      success: false,
-      message: error.message,
-    });
-  }
-};
-// Export controller
 
 module.exports = {
   initializePayment,

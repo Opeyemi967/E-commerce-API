@@ -8,6 +8,7 @@ const router = express.Router();
 const {
   createProduct,
   getProducts,
+  getTopSellingProducts, // NEW
   getSingleProduct,
   updateProduct,
   deleteProduct,
@@ -16,6 +17,18 @@ const {
 
 // Import middleware
 const { protect, adminOnly } = require("../middleware/authMiddleware");
+
+// ================================================================
+// TOP SELLING ROUTE - Add this BEFORE the /:id route
+// ================================================================
+
+// GET /api/v1/products/top-selling
+// Public
+router.get("/top-selling", getTopSellingProducts);
+
+// ================================================================
+// EXISTING ROUTES
+// ================================================================
 
 // Add product review route
 // POST /api/v1/products/:id/review

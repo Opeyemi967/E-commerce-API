@@ -42,6 +42,20 @@ const productSchema = new mongoose.Schema(
       required: [true, "Product category is required"],
     },
 
+    // Product style
+    // Used for homepage filtering like:
+    // Casual, Formal, Party, Gym
+
+    style: {
+      type: String,
+
+      // Style is required
+      required: [true, "Product style is required"],
+
+      // Remove unnecessary spaces
+      trim: true,
+    },
+
     // Product stock quantity
     stock: {
       type: Number,
@@ -60,14 +74,58 @@ const productSchema = new mongoose.Schema(
     image: {
       type: String,
 
-      // Optional for now
-      default: "",
+      // Product image is required
+      required: [true, "Product image is required"],
+
+      // Remove unnecessary spaces
+      trim: true,
+    },
+    
+    // Product gallery images (NEW)
+    // Used for product preview thumbnails
+
+    images: [
+      {
+        type: String,
+
+        // Remove unnecessary spaces
+        trim: true,
+      },
+    ],
+
+    // Old product price (before discount)
+    oldPrice: {
+      type: Number,
+
+      // Not every product has old price
+      // so this is optional
+
+      default: null,
+
+      min: 0,
+    },
+
+    // Discount percentage
+
+    discountPercentage: {
+      type: Number,
+
+      // Not every product has discount
+
+      default: null,
+
+      min: 0,
     },
 
     // Product brand
     brand: {
       type: String,
-      default: "",
+
+      // Brand is required
+      required: [true, "Product brand is required"],
+
+      // Remove unnecessary spaces
+      trim: true,
     },
 
     // Product rating average
@@ -87,7 +145,7 @@ const productSchema = new mongoose.Schema(
     },
 
     // ===============================
-    // REVIEWS SYSTEM (NEW 🔥)
+    // REVIEWS SYSTEM (NEW)
     // ===============================
 
     // Array of reviews
